@@ -85,6 +85,7 @@
   button.secondary:active { box-shadow: inset 0 0 0 2px var(--focus); }
 
   .done { color: var(--ok); font-weight: 700; }
+  .muted { color: var(--muted); }
   .timer { color: var(--warn); font-weight: 600; font-variant-numeric: tabular-nums; }
   .timer:empty { display: none; }
   .timer.countdown { background: var(--warn-bg); border-radius: 10px; padding: 10px 14px; margin: 14px 0 6px; }
@@ -146,7 +147,7 @@
   <div id="games"></div>
   <div id="finish" class="panel finish" hidden>
     <h2>All done. Thank you!</h2>
-    <p>Please send your results to the person running the study: download the file, or copy the text below.</p>
+    <p id="handoff">Please send your results to the person running the study: download the file, or copy the text below.</p>
     <p><button id="download">Download results</button> <button id="copy" class="secondary">Copy results</button> <span id="copied" class="done"></span></p>
     <pre id="csv"></pre>
   </div>
@@ -158,6 +159,7 @@
   var GAMES = {"water-sort": {"title": "Water Sort", "suffix": ""}, "gem-match": {"title": "Gem Match", "suffix": ""}, "2048": {"title": "2048", "suffix": ""}, "retroban": {"title": "Retroban (Sokoban)", "suffix": "#collection=Microban;level=1"}};               // game key -> {title, suffix}
   var QUESTIONS = [{"id": "engagement", "text": "Engagement: How engaging did you find this game? (1 = not at all engaging, 10 = extremely engaging)"}, {"id": "functionality", "text": "Functionality: Rate the game's functionality (controls, feedback, clarity, bugs), and list its functional pros and cons. (1 = very poor, 10 = excellent)"}, {"id": "willingness_to_continue", "text": "Willingness to continue: How willing are you to continue playing this game? (1 = not at all willing, 10 = extremely willing)"}];       // identical wording to the AI's rubric
   var MIN_SECONDS = 180;
+  var COLLECT = {"action": "https://docs.google.com/forms/d/e/1FAIpQLSdpH5Xqwgdgvy9PW7wkfary3HMiplsQOZGc4u0UCAiPUWw-1Q/formResponse", "entry": "entry.1506015940"};           // null, or {action, entry}: the form each rating is posted to
 
   var params = new URLSearchParams(location.search);
   var pid = params.get('p');
@@ -191,6 +193,8 @@
     steps.push({game: g.game, position: 1, label: g.first});
     steps.push({game: g.game, position: 2, label: g.second});
   });
+  var FIELDS = ['participant', 'game', 'position', 'version_label', 'familiar_before'].concat(
+    QUESTIONS.map(function (q) { return q.id; }), ['functionality_pros', 'functionality_cons', 'comment', 'play_seconds', 'rated_at_utc']);
   function key(s) { return s.game + '#' + s.position; }
   function rated(s) { return state[key(s)] && state[key(s)].rated_at_utc; }
   function stepUnlocked(i) { return i === 0 || rated(steps[i - 1]); }
@@ -245,6 +249,41 @@
     var allDone = steps.every(rated);
     document.getElementById('finish').hidden = !allDone;
     if (allDone) document.getElementById('csv').textContent = toCsv();
+    sendPending();
+    showSendStatus();
+  }
+
+  // Automatic collection. Each rating is posted as soon as it is saved, so a session that
+  // stops early still leaves its finished ratings. The reply is opaque (cross-origin), so
+  // "sent" means the request left the browser; a failed request is retried.
+  var sending = {};
+  function unsent() { return steps.filter(function (s) { return rated(s) && !state[key(s)].sent; }); }
+  function sendPending() {
+    if (!COLLECT) return;
+    unsent().forEach(function (s) {
+      if (sending[key(s)]) return;
+      sending[key(s)] = true;
+      var rec = state[key(s)], body = new URLSearchParams();
+      body.append(COLLECT.entry, JSON.stringify(record(s)));
+      fetch(COLLECT.action, {method: 'POST', mode: 'no-cors', body: body, keepalive: true})
+        .then(function () { rec.sent = true; save(); }, function () { setTimeout(sendPending, 15000); })
+        .then(function () { delete sending[key(s)]; showSendStatus(); });
+    });
+  }
+  window.addEventListener('online', sendPending);
+  function showSendStatus() {
+    if (!COLLECT) return;
+    var handoff = document.getElementById('handoff'), left = unsent().length;
+    if (left === 0) {
+      handoff.className = 'done';
+      handoff.textContent = 'Your results were sent automatically, so you can close this tab. A copy is below if you want one.';
+    } else if (Object.keys(sending).length) {
+      handoff.className = 'muted';
+      handoff.textContent = 'Sending your results. Please keep this tab open.';
+    } else {
+      handoff.className = 'timer';
+      handoff.textContent = 'Some of your results could not be sent. Check your internet connection and keep this tab open, or download the file and send it to the person running the study.';
+    }
   }
 
   function renderStep(s, i, familiarAnswered) {
@@ -313,15 +352,19 @@
   }
 
   function csvCell(v) { v = (v === undefined || v === null) ? '' : String(v); return '"' + v.replace(/"/g, '""') + '"'; }
+  function values(s) {  // one rating row, in FIELDS order
+    var r = state[key(s)] || {};
+    return [pid, s.game, s.position, s.label, state[s.game + '#familiar']].concat(
+      QUESTIONS.map(function (q) { return r[q.id]; }), [r.pros, r.cons, r.comment, r.play_seconds, r.rated_at_utc]);
+  }
+  function record(s) {
+    var out = {};
+    values(s).forEach(function (v, i) { out[FIELDS[i]] = (v === undefined || v === null) ? '' : v; });
+    return out;
+  }
   function toCsv() {
-    var head = ['participant', 'game', 'position', 'version_label', 'familiar_before'].concat(
-      QUESTIONS.map(function (q) { return q.id; }), ['functionality_pros', 'functionality_cons', 'comment', 'play_seconds', 'rated_at_utc']);
-    var lines = [head.join(',')];
-    steps.forEach(function (s) {
-      var r = state[key(s)] || {};
-      lines.push([pid, s.game, s.position, s.label, state[s.game + '#familiar']].concat(
-        QUESTIONS.map(function (q) { return r[q.id]; }), [r.pros, r.cons, r.comment, r.play_seconds, r.rated_at_utc]).map(csvCell).join(','));
-    });
+    var lines = [FIELDS.join(',')];
+    steps.forEach(function (s) { lines.push(values(s).map(csvCell).join(',')); });
     return lines.join('\n') + '\n';
   }
   document.getElementById('download').onclick = function () {
