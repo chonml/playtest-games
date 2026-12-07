@@ -1,0 +1,7 @@
+:root {
+    --tile-set: url("images/tileset-colors-8x8.png");
+    --bg-color: #000000;
+    --fg-color: #ffffff;
+    --light-color: #e0e0e0;
+    --dark-color: #9a9a9a;
+}

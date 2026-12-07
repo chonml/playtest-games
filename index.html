@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game Playtest</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1d232b; --muted: #5b6573; --line: #d9dee5;
+    --accent: #2f6fdf; --accent-text: #ffffff; --ok: #1f8a4c; --warn: #9a5b00;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14181d; --card: #1d232b; --text: #e8ecf1; --muted: #9aa5b3; --line: #313a45;
+            --accent: #6b9cff; --accent-text: #0d1117; --ok: #5fd08e; --warn: #f0b45a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 1.6rem; margin: 0 0 8px; }
+  h2 { font-size: 1.2rem; margin: 0 0 4px; }
+  p { margin: 8px 0; }
+  .muted { color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+          padding: 16px; margin: 16px 0; }
+  .card.locked { opacity: .5; pointer-events: none; }
+  .step { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+  button, .btn { font: inherit; border: 0; border-radius: 8px; padding: 9px 16px; cursor: pointer;
+                 background: var(--accent); color: var(--accent-text); text-decoration: none;
+                 display: inline-block; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+  label { display: block; margin: 10px 0 4px; font-weight: 600; }
+  select, textarea { font: inherit; width: 100%; padding: 8px; border-radius: 8px;
+                     border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  select { width: auto; min-width: 90px; }
+  textarea { min-height: 56px; }
+  .done { color: var(--ok); font-weight: 600; }
+  .timer { color: var(--warn); font-weight: 600; }
+  .radio { display: inline-flex; gap: 6px; margin-right: 16px; font-weight: 400; }
+  pre { white-space: pre-wrap; word-break: break-word; background: var(--bg); padding: 12px;
+        border-radius: 8px; border: 1px solid var(--line); max-height: 260px; overflow: auto; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Game Playtest</h1>
+  <p id="who" class="muted"></p>
+  <div id="pick" class="card" hidden>
+    <label for="pid">Your participant ID (from the person running the study)</label>
+    <select id="pid"></select> <button id="go">Start</button>
+  </div>
+  <div id="intro" class="card" hidden>
+    <p>You'll play <strong>4 short web games</strong>, each in <strong>two versions</strong>, and rate each version. It takes about 40 minutes.</p>
+    <p>Please use a <strong>computer with a keyboard</strong> and keep <strong>this tab open</strong>; each game opens in a new tab.
+       Play each version for <strong>at least 3 minutes</strong>, then come back here to rate it. Play the versions in the order shown.</p>
+  </div>
+  <div id="games"></div>
+  <div id="finish" class="card" hidden>
+    <h2>All done. Thank you!</h2>
+    <p>Please send your results to the person running the study: download the file, or copy the text below.</p>
+    <p><button id="download">Download results</button> <button id="copy" class="secondary">Copy results</button> <span id="copied" class="done"></span></p>
+    <pre id="csv"></pre>
+  </div>
+</main>
+<script>
+(function () {
+  'use strict';
+  var ASSIGNMENTS = {"P1": [{"game": "water-sort", "first": "A", "second": "B"}, {"game": "gem-match", "first": "B", "second": "A"}, {"game": "2048", "first": "B", "second": "A"}, {"game": "retroban", "first": "B", "second": "A"}], "P2": [{"game": "water-sort", "first": "B", "second": "A"}, {"game": "gem-match", "first": "A", "second": "B"}, {"game": "2048", "first": "B", "second": "A"}, {"game": "retroban", "first": "A", "second": "B"}], "P3": [{"game": "water-sort", "first": "B", "second": "A"}, {"game": "gem-match", "first": "B", "second": "A"}, {"game": "2048", "first": "A", "second": "B"}, {"game": "retroban", "first": "A", "second": "B"}], "P4": [{"game": "water-sort", "first": "A", "second": "B"}, {"game": "gem-match", "first": "A", "second": "B"}, {"game": "2048", "first": "A", "second": "B"}, {"game": "retroban", "first": "A", "second": "B"}], "P5": [{"game": "water-sort", "first": "B", "second": "A"}, {"game": "gem-match", "first": "A", "second": "B"}, {"game": "2048", "first": "B", "second": "A"}, {"game": "retroban", "first": "B", "second": "A"}], "P6": [{"game": "water-sort", "first": "A", "second": "B"}, {"game": "gem-match", "first": "B", "second": "A"}, {"game": "2048", "first": "A", "second": "B"}, {"game": "retroban", "first": "B", "second": "A"}]};   // participant -> [{game, first, second}] (labels only)
+  var GAMES = {"water-sort": {"title": "Water Sort", "suffix": ""}, "gem-match": {"title": "Gem Match", "suffix": ""}, "2048": {"title": "2048", "suffix": ""}, "retroban": {"title": "Retroban (Sokoban)", "suffix": "#collection=Microban;level=1"}};               // game key -> {title, suffix}
+  var QUESTIONS = [{"id": "engagement", "text": "Engagement: How engaging did you find this game? (1 = not at all engaging, 10 = extremely engaging)"}, {"id": "functionality", "text": "Functionality: Rate the game's functionality (controls, feedback, clarity, bugs), and list its functional pros and cons. (1 = very poor, 10 = excellent)"}, {"id": "willingness_to_continue", "text": "Willingness to continue: How willing are you to continue playing this game? (1 = not at all willing, 10 = extremely willing)"}];       // identical wording to the AI's rubric
+  var MIN_SECONDS = 180;
+
+  var params = new URLSearchParams(location.search);
+  var pid = params.get('p');
+  var STORE = 'playtest-state:' + pid;
+  var state = {};
+  try { state = JSON.parse(sessionStorage.getItem(STORE) || '{}'); } catch (e) { state = {}; }
+  function save() { try { sessionStorage.setItem(STORE, JSON.stringify(state)); } catch (e) {} }
+
+  function el(tag, attrs, children) {
+    var node = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) {
+      if (k === 'text') node.textContent = attrs[k]; else node.setAttribute(k, attrs[k]);
+    });
+    (children || []).forEach(function (c) { node.appendChild(c); });
+    return node;
+  }
+
+  if (!pid || !ASSIGNMENTS[pid]) {
+    var pick = document.getElementById('pick'), sel = document.getElementById('pid');
+    Object.keys(ASSIGNMENTS).forEach(function (p) { sel.appendChild(el('option', {value: p, text: p})); });
+    pick.hidden = false;
+    document.getElementById('go').onclick = function () { location.search = '?p=' + sel.value; };
+    return;
+  }
+  document.getElementById('who').textContent = 'Participant ' + pid;
+  document.getElementById('intro').hidden = false;
+
+  var plan = ASSIGNMENTS[pid];
+  var steps = [];  // flattened: {game, position, label}
+  plan.forEach(function (g) {
+    steps.push({game: g.game, position: 1, label: g.first});
+    steps.push({game: g.game, position: 2, label: g.second});
+  });
+  function key(s) { return s.game + '#' + s.position; }
+  function rated(s) { return state[key(s)] && state[key(s)].rated_at_utc; }
+  function stepUnlocked(i) { return i === 0 || rated(steps[i - 1]); }
+
+  var container = document.getElementById('games');
+  function render() {
+    container.innerHTML = '';
+    plan.forEach(function (g, gi) {
+      var card = el('div', {'class': 'card'});
+      card.appendChild(el('h2', {text: 'Game ' + (gi + 1) + ' of ' + plan.length + ': ' + GAMES[g.game].title}));
+      var famKey = g.game + '#familiar';
+      var fam = el('div');
+      fam.appendChild(el('label', {text: 'Before today, had you ever played this game (or one very like it)?'}));
+      ['yes', 'no'].forEach(function (v) {
+        var input = el('input', {type: 'radio', name: famKey, value: v});
+        if (state[famKey] === v) input.checked = true;
+        input.onchange = function () { state[famKey] = v; save(); render(); };
+        fam.appendChild(el('span', {'class': 'radio'}, [input, el('span', {text: v})]));
+      });
+      card.appendChild(fam);
+      [1, 2].forEach(function (position) {
+        var i = gi * 2 + position - 1, s = steps[i];
+        card.appendChild(renderStep(s, i, !!state[famKey]));
+      });
+      if (!stepUnlocked(gi * 2)) card.className += ' locked';
+      container.appendChild(card);
+    });
+    var allDone = steps.every(rated);
+    document.getElementById('finish').hidden = !allDone;
+    if (allDone) document.getElementById('csv').textContent = toCsv();
+  }
+
+  function renderStep(s, i, familiarAnswered) {
+    var wrap = el('div', {'class': 'step'});
+    var rec = state[key(s)] || {};
+    var ordinal = s.position === 1 ? 'First' : 'Then';
+    wrap.appendChild(el('p', {text: ordinal + ', play Version ' + s.label + '.'}));
+    if (rec.rated_at_utc) { wrap.appendChild(el('p', {'class': 'done', text: 'Version ' + s.label + ' rated. ✓'})); return wrap; }
+    var canStart = stepUnlocked(i) && familiarAnswered;
+    var url = s.game + '/' + s.label.toLowerCase() + '/' + GAMES[s.game].suffix;
+    var open = el('a', {'class': 'btn', href: url, target: '_blank', rel: 'noopener', text: 'Open Version ' + s.label});
+    if (!canStart) { open = el('button', {disabled: 'disabled', text: 'Open Version ' + s.label}); }
+    else open.onclick = function () {
+      if (!rec.opened_ms) { rec.opened_ms = Date.now(); state[key(s)] = rec; save(); setTimeout(render, 50); }
+    };
+    wrap.appendChild(open);
+    if (!rec.opened_ms) return wrap;
+
+    var timer = el('p', {'class': 'timer'});
+    wrap.appendChild(timer);
+    var form = el('div');
+    QUESTIONS.forEach(function (q) {
+      form.appendChild(el('label', {'for': key(s) + q.id, text: q.text}));
+      var select = el('select', {id: key(s) + q.id});
+      select.appendChild(el('option', {value: '', text: 'choose'}));
+      for (var v = 1; v <= 10; v++) select.appendChild(el('option', {value: String(v), text: String(v)}));
+      form.appendChild(select);
+    });
+    [['pros', 'Functionality pros (what worked well)'], ['cons', 'Functionality cons (what did not work well)'], ['comment', 'Any other comments (optional)']].forEach(function (f) {
+      form.appendChild(el('label', {'for': key(s) + f[0], text: f[1]}));
+      form.appendChild(el('textarea', {id: key(s) + f[0]}));
+    });
+    var submit = el('button', {text: 'Save rating for Version ' + s.label});
+    var error = el('p', {'class': 'timer'});
+    submit.onclick = function () {
+      var out = {};
+      for (var k = 0; k < QUESTIONS.length; k++) {
+        var v = document.getElementById(key(s) + QUESTIONS[k].id).value;
+        if (!v) { error.textContent = 'Please answer all three 1-10 questions.'; return; }
+        out[QUESTIONS[k].id] = parseInt(v, 10);
+      }
+      ['pros', 'cons', 'comment'].forEach(function (f) { out[f] = document.getElementById(key(s) + f).value.trim(); });
+      out.opened_ms = rec.opened_ms;
+      out.play_seconds = Math.round((Date.now() - rec.opened_ms) / 1000);
+      out.rated_at_utc = new Date().toISOString();
+      state[key(s)] = out; save(); render(); window.scrollTo(0, 0);
+    };
+    form.appendChild(el('p', {}, [submit]));
+    form.appendChild(error);
+    wrap.appendChild(form);
+    function tick() {
+      var left = MIN_SECONDS - Math.floor((Date.now() - rec.opened_ms) / 1000);
+      if (left > 0) {
+        timer.textContent = 'Play Version ' + s.label + ' for at least ' + Math.ceil(left / 60) + ' more minute(s) (' + left + ' s), then rate it here.';
+        submit.disabled = true; setTimeout(tick, 1000);
+      } else { timer.textContent = ''; submit.disabled = false; }
+    }
+    tick();
+    return wrap;
+  }
+
+  function csvCell(v) { v = (v === undefined || v === null) ? '' : String(v); return '"' + v.replace(/"/g, '""') + '"'; }
+  function toCsv() {
+    var head = ['participant', 'game', 'position', 'version_label', 'familiar_before'].concat(
+      QUESTIONS.map(function (q) { return q.id; }), ['functionality_pros', 'functionality_cons', 'comment', 'play_seconds', 'rated_at_utc']);
+    var lines = [head.join(',')];
+    steps.forEach(function (s) {
+      var r = state[key(s)] || {};
+      lines.push([pid, s.game, s.position, s.label, state[s.game + '#familiar']].concat(
+        QUESTIONS.map(function (q) { return r[q.id]; }), [r.pros, r.cons, r.comment, r.play_seconds, r.rated_at_utc]).map(csvCell).join(','));
+    });
+    return lines.join('\n') + '\n';
+  }
+  document.getElementById('download').onclick = function () {
+    var blob = new Blob([toCsv()], {type: 'text/csv'});
+    var a = el('a', {href: URL.createObjectURL(blob), download: 'playtest_' + pid + '.csv'});
+    document.body.appendChild(a); a.click(); a.remove();
+  };
+  document.getElementById('copy').onclick = function () {
+    navigator.clipboard.writeText(toCsv()).then(function () {
+      document.getElementById('copied').textContent = 'Copied.';
+    });
+  };
+  render();
+})();
+</script>
+</body>
+</html>
